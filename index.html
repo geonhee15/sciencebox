@@ -1,0 +1,1396 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScienceBox — 과학 샌드박스</title>
+<style>
+  /*
+    철학 메모 (이 게임의 설계 원칙):
+    현실의 바닥 법칙은 양자역학 하나뿐이고, 화학·고전물리는 거기서 emergent하게 나온다.
+    하지만 QM을 바닥부터 시뮬하는 건 입자 수에 지수적으로 비싸 불가능하다.
+    그래서 우리는 '스케일별로 다른 근사를 쓰고 경계를 인위적으로 봉합'한다.
+    => 세 모드는 절대 통합하지 않는다. 각자 독립 엔진이다. (현실도 우리가 통합 못 한다.)
+  */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #0d1117;
+    color: #e6edf3;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", sans-serif;
+    overflow: hidden;
+  }
+  #app { display: flex; flex-direction: column; height: 100vh; }
+
+  /* 상단 탭 바 */
+  #tabbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 12px;
+    background: #161b22;
+    border-bottom: 1px solid #30363d;
+    flex: 0 0 auto;
+  }
+  #tabbar .brand {
+    font-weight: 700;
+    margin-right: 16px;
+    letter-spacing: 0.5px;
+    color: #58a6ff;
+  }
+  #tabbar .brand small { color: #8b949e; font-weight: 400; margin-left: 6px; }
+  .tab {
+    background: #21262d;
+    border: 1px solid #30363d;
+    color: #c9d1d9;
+    padding: 8px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .tab:hover { background: #30363d; }
+  .tab.active {
+    background: #1f6feb;
+    border-color: #388bfd;
+    color: #fff;
+  }
+  .tab .sub { display: block; font-size: 11px; opacity: 0.7; }
+
+  /* 본문: 좌측 팔레트 + 캔버스 무대 */
+  #body { display: flex; flex: 1 1 auto; min-height: 0; }
+
+  #palette {
+    flex: 0 0 200px;
+    background: #161b22;
+    border-right: 1px solid #30363d;
+    padding: 14px;
+    overflow-y: auto;
+  }
+  #palette h3 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: #8b949e;
+    margin-bottom: 12px;
+  }
+  #palette .tool-empty {
+    color: #6e7681;
+    font-size: 13px;
+    line-height: 1.6;
+    border: 1px dashed #30363d;
+    border-radius: 6px;
+    padding: 12px;
+  }
+  /* 공통 팔레트 컨트롤 (각 모드가 재사용) */
+  #palette button {
+    background: #21262d;
+    border: 1px solid #30363d;
+    color: #c9d1d9;
+    padding: 7px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  #palette button:hover { background: #30363d; }
+  #palette button.active { background: #1f6feb; border-color: #388bfd; color: #fff; }
+  #palette .mlabel {
+    display: block;
+    font-size: 12px;
+    color: #8b949e;
+    margin: 10px 0 4px;
+  }
+  #palette .mlabel span { color: #c9d1d9; }
+  #palette input[type="range"] { width: 100%; }
+  #palette .mcount {
+    margin-top: 14px;
+    font-size: 12px;
+    color: #6e7681;
+    border-top: 1px solid #21262d;
+    padding-top: 10px;
+  }
+
+  #stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    background: #010409;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  /* 캔버스: 한 번에 하나만 보인다 (모드는 독립이므로) */
+  .mode-canvas {
+    display: none;
+    background: #000;
+    border: 1px solid #21262d;
+    max-width: 100%;
+    max-height: 100%;
+  }
+  .mode-canvas.active { display: block; }
+
+  /* 구석의 '어떤 근사를 쓰는지' 한 줄 설명 */
+  #approx-note {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    max-width: 70%;
+    font-size: 12px;
+    color: #8b949e;
+    background: rgba(13, 17, 23, 0.75);
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 6px 10px;
+    pointer-events: none;
+  }
+  #approx-note b { color: #58a6ff; }
+
+  /* 우상단 placeholder 라벨 (단계별로 채워질 자리) */
+  #stage-label {
+    position: absolute;
+    right: 12px;
+    top: 12px;
+    font-size: 12px;
+    color: #6e7681;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- 상단: 모드 전환 탭 (거시·화학 통합 / 양자) -->
+  <div id="tabbar">
+    <span class="brand">ScienceBox <small>스케일별 근사 샌드박스</small></span>
+    <button class="tab active" data-mode="macro">
+      거시·화학 <span class="sub">고전물리+화학</span>
+    </button>
+    <button class="tab" data-mode="quantum">
+      양자 <span class="sub">양자역학</span>
+    </button>
+  </div>
+
+  <div id="body">
+    <!-- 좌측: 현재 모드의 도구 팔레트 -->
+    <div id="palette">
+      <h3 id="palette-title">도구</h3>
+      <div id="palette-body">
+        <div class="tool-empty">아직 도구 없음.<br>2단계부터 채워집니다.</div>
+      </div>
+    </div>
+
+    <!-- 무대: 모드별 캔버스 (한 번에 하나만 active) -->
+    <div id="stage">
+      <canvas id="canvas-macro"   class="mode-canvas active" width="800" height="600"></canvas>
+      <canvas id="canvas-quantum" class="mode-canvas"        width="800" height="600"></canvas>
+
+      <div id="approx-note"></div>
+      <div id="stage-label"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* =========================================================================
+   ScienceBox — 1단계: 골격 + 탭 전환 + 빈 캔버스 3개
+
+   설계 원칙: 세 모드는 '완전히 분리된' 시뮬레이션 엔진이다.
+   공유 상태도, 공유 좌표계도, 공유 시간축도 없다. 통합하지 않는다.
+   각 엔진은 같은 인터페이스만 지킨다:
+     { id, label, approxNote, palette, init(canvas), start(), stop() }
+   메인 루프는 '현재 활성 모드 하나'만 굴린다.
+   ========================================================================= */
+
+/* ---- 모드 엔진들 (1단계에서는 전부 빈 껍데기) ---------------------------- */
+
+// =========================================================================
+// 통합 샌드박스: falling-sand 셀 격자(화학·근사) + 강체(공·박스)를 한 세계에 봉합.
+//
+//   원래는 '거시(고전)'와 '분자(화학)'를 따로 뒀지만, 사용자 요청으로 합쳤다.
+//   두 시뮬은 본질이 다르다: 셀 격자는 '이산', 강체는 '연속'. 한 캔버스에서
+//   인위적으로 결합한다 — 강체는 쌓인 셀(고체)에 부딪히고 액체에 뜨며(부력),
+//   가루·액체는 강체를 장애물로 보고 그 위에 쌓인다. 이것도 스케일 봉합이다.
+//
+//   *** 셀 화학은 여전히 '진짜 화학'이 아니다. ***
+//   셀=원소 정수 하나, '반응'=인접 규칙표(물+불→증기, Na+Cl→소금 등)를 손으로
+//   적은 것. 진짜 결합 에너지(QM emergent)를 if-규칙으로 봉합해 흉내만 낸다.
+// =========================================================================
+const SandboxMode = {
+  id: "macro",                 // 탭/캔버스 id는 기존 'macro' 재사용
+  label: "거시·화학 통합",
+  approxNote: "근사: 이산 셀격자(화학 규칙표) + 연속 강체(임펄스 충돌)를 한 화면에 봉합. 강체↔셀은 충돌·부력으로 인위 결합.",
+  palette: null,
+  canvas: null,
+
+  // --- 원소 종류 (셀 값) ---
+  T: { EMPTY: 0, WALL: 1, SAND: 2, WATER: 3, OIL: 4, FIRE: 5, STEAM: 6, ICE: 7, COLD: 8 },
+  // 밀도: 무거운 게 가벼운 걸 밀고 가라앉는다 (액체/가루 이동 판정용). 고체는 거대값.
+  density: [0, 99, 6, 3, 2, 0.5, 0.3, 50, 0.4],
+  // 렌더 색 [r,g,b]
+  colors: [
+    [6, 8, 13],      // EMPTY (배경)
+    [110, 115, 125], // WALL
+    [194, 178, 110], // SAND
+    [48, 110, 200],  // WATER
+    [70, 55, 35],    // OIL
+    [235, 110, 28],  // FIRE (수명에 따라 변조)
+    [200, 205, 215], // STEAM
+    [150, 205, 235], // ICE
+    [165, 225, 240], // COLD
+  ],
+
+  // --- 주기율표 1–30번 원소 (셀 종류 9..38) ---
+  //   *** 여기에 진짜 화학반응은 없다(아직). ***
+  //   각 원소는 '상온 상태(기체/고체)'에 따라 움직이기만 하는 색칠된 물질이다.
+  //   기체=상승, 고체·금속=가루처럼 낙하·퇴적. 결합/반응은 미구현 = 스케일 봉합.
+  //   ph: 'gas'(상온 기체) | 'powder'(상온 고체, 가루처럼 거동)
+  ELEM_BASE: 9,
+  ELEMENTS: [
+    { z: 1,  sym: "H",  ph: "gas",    c: [235, 240, 248] },
+    { z: 2,  sym: "He", ph: "gas",    c: [180, 240, 245] },
+    { z: 3,  sym: "Li", ph: "powder", c: [205, 130, 220] },
+    { z: 4,  sym: "Be", ph: "powder", c: [120, 200, 120] },
+    { z: 5,  sym: "B",  ph: "powder", c: [200, 150, 110] },
+    { z: 6,  sym: "C",  ph: "powder", c: [60, 60, 65] },
+    { z: 7,  sym: "N",  ph: "gas",    c: [90, 140, 240] },
+    { z: 8,  sym: "O",  ph: "gas",    c: [240, 90, 90] },
+    { z: 9,  sym: "F",  ph: "gas",    c: [150, 230, 130] },
+    { z: 10, sym: "Ne", ph: "gas",    c: [255, 150, 90] },
+    { z: 11, sym: "Na", ph: "powder", c: [180, 110, 230] },
+    { z: 12, sym: "Mg", ph: "powder", c: [150, 220, 150] },
+    { z: 13, sym: "Al", ph: "powder", c: [190, 195, 205] },
+    { z: 14, sym: "Si", ph: "powder", c: [150, 150, 165] },
+    { z: 15, sym: "P",  ph: "powder", c: [235, 165, 70] },
+    { z: 16, sym: "S",  ph: "powder", c: [225, 215, 90] },
+    { z: 17, sym: "Cl", ph: "gas",    c: [120, 220, 110] },
+    { z: 18, sym: "Ar", ph: "gas",    c: [190, 150, 235] },
+    { z: 19, sym: "K",  ph: "powder", c: [165, 100, 215] },
+    { z: 20, sym: "Ca", ph: "powder", c: [120, 200, 175] },
+    { z: 21, sym: "Sc", ph: "powder", c: [200, 205, 215] },
+    { z: 22, sym: "Ti", ph: "powder", c: [170, 175, 185] },
+    { z: 23, sym: "V",  ph: "powder", c: [170, 165, 150] },
+    { z: 24, sym: "Cr", ph: "powder", c: [150, 175, 200] },
+    { z: 25, sym: "Mn", ph: "powder", c: [165, 150, 190] },
+    { z: 26, sym: "Fe", ph: "powder", c: [190, 130, 95] },
+    { z: 27, sym: "Co", ph: "powder", c: [110, 150, 215] },
+    { z: 28, sym: "Ni", ph: "powder", c: [150, 200, 150] },
+    { z: 29, sym: "Cu", ph: "powder", c: [210, 130, 90] },
+    { z: 30, sym: "Zn", ph: "powder", c: [160, 180, 195] },
+    { z: 31, sym: "Ga", ph: "powder", c: [160, 140, 185] },
+    { z: 32, sym: "Ge", ph: "powder", c: [140, 150, 165] },
+    { z: 33, sym: "As", ph: "powder", c: [150, 175, 120] },
+    { z: 34, sym: "Se", ph: "powder", c: [200, 150, 80] },
+    { z: 35, sym: "Br", ph: "liquid", c: [150, 65, 40] },   // 상온 액체!
+    { z: 36, sym: "Kr", ph: "gas",    c: [120, 205, 220] },
+    { z: 37, sym: "Rb", ph: "powder", c: [150, 90, 205] },
+    { z: 38, sym: "Sr", ph: "powder", c: [120, 205, 150] },
+    { z: 39, sym: "Y",  ph: "powder", c: [185, 205, 215] },
+    { z: 40, sym: "Zr", ph: "powder", c: [160, 180, 195] },
+    { z: 41, sym: "Nb", ph: "powder", c: [150, 170, 195] },
+    { z: 42, sym: "Mo", ph: "powder", c: [130, 160, 185] },
+    { z: 43, sym: "Tc", ph: "powder", c: [140, 160, 180] },
+    { z: 44, sym: "Ru", ph: "powder", c: [120, 150, 170] },
+    { z: 45, sym: "Rh", ph: "powder", c: [185, 205, 220] },
+    { z: 46, sym: "Pd", ph: "powder", c: [195, 205, 210] },
+    { z: 47, sym: "Ag", ph: "powder", c: [205, 210, 220] },
+    { z: 48, sym: "Cd", ph: "powder", c: [205, 195, 120] },
+    { z: 49, sym: "In", ph: "powder", c: [160, 170, 205] },
+    { z: 50, sym: "Sn", ph: "powder", c: [175, 185, 190] },
+  ],
+  isGas: null,      // 셀 종류 → 기체면 true (init에서 채움)
+  isLiquid: null,   // 셀 종류 → 액체면 true (Br 등)
+
+  CELL: 5,          // 픽셀/셀
+  W: 0, H: 0,       // 격자 크기(셀)
+  grid: null,       // Uint8Array, 현재 셀 종류
+  life: null,       // Uint8Array, 불의 수명 등 보조값
+  moved: null,      // Uint8Array, 이번 프레임 처리됨 표시
+  bodyMask: null,   // Uint8Array, 강체가 점유한 셀(가루가 그 위에 쌓이도록)
+  off: null, offCtx: null, img: null, // 격자해상도 오프스크린
+  _cellBody: null,  // 셀↔강체 충돌용 정적 박스 템플릿
+  bodies: [],       // 강체(공/박스)
+  raf: 0,
+  _down: false, _preview: null,
+
+  // cfg: 강체 도구는 isBody=true + tool 'ball'/'box', 물질 도구는 isBody=false + tool=셀종류 정수
+  cfg: {
+    isBody: true, tool: "ball",
+    random: true, color: "#58a6ff", ballR: 16, boxW: 30, boxH: 30,
+    gravity: 0.45, restitution: 0.35, friction: 0.06,  // 강체 물리
+    brush: 4,                                          // 물질 브러시
+  },
+
+  init(canvas) {
+    this.canvas = canvas;
+    this.W = Math.floor(canvas.width / this.CELL);
+    this.H = Math.floor(canvas.height / this.CELL);
+    const N = this.W * this.H;
+    this.grid = new Uint8Array(N);
+    this.life = new Uint8Array(N);
+    this.moved = new Uint8Array(N);
+    // 격자 해상도 오프스크린 → 메인 캔버스로 확대(픽셀 보간 끔)
+    this.off = document.createElement("canvas");
+    this.off.width = this.W; this.off.height = this.H;
+    this.offCtx = this.off.getContext("2d");
+    this.img = this.offCtx.createImageData(this.W, this.H);
+    this.bodyMask = new Uint8Array(N);
+    this._cellBody = { type: "box", x: 0, y: 0, vx: 0, vy: 0,
+      hw: this.CELL / 2, hh: this.CELL / 2, invMass: 0, restitution: 0.3, friction: 0.1 };
+
+    // 원소를 셀 종류 테이블에 합류시킨다(밀도/색/기체여부 확장).
+    // 한 번만 실행되도록 가드(엔진 init은 1회지만 안전하게).
+    if (!this.isGas) {
+      this.isGas = []; this.isLiquid = []; this.isStatic = [];
+      for (let t = 0; t < this.ELEM_BASE; t++) { this.isGas[t] = false; this.isLiquid[t] = false; this.isStatic[t] = false; }
+      for (const e of this.ELEMENTS) {
+        this.colors.push(e.c);
+        // 밀도: 기체 가벼움, 액체는 물 비슷, 가루 원소는 물·모래보다 무겁게
+        this.density.push(e.ph === "gas" ? 0.35 : e.ph === "liquid" ? 3 : 7);
+        this.isGas.push(e.ph === "gas");
+        this.isLiquid.push(e.ph === "liquid");
+        this.isStatic.push(false);
+      }
+      // 원소 기호 → 셀 종류 id 맵 (반응 규칙에서 사용)
+      this.E = {};
+      this.ELEMENTS.forEach((e, idx) => { this.E[e.sym] = this.ELEM_BASE + idx; });
+      // 반응 생성물(신규 물질). element 뒤 id 에 이어붙인다.
+      const reg = (color, dens, gas, liq, stat) => {
+        const id = this.colors.length;
+        this.colors.push(color); this.density.push(dens);
+        this.isGas.push(gas); this.isLiquid.push(liq); this.isStatic.push(stat);
+        return id;
+      };
+      this.GLASS = reg([170, 205, 225], 50, false, false, true);  // 모래+불 → 유리(고체)
+      this.SALT  = reg([235, 236, 242], 6,  false, false, false); // Na/K + Cl → 소금(가루)
+      this.RUST  = reg([150, 92, 55],  6,  false, false, false);  // Fe/Cu + O → 녹(가루)
+      this.SMOKE = reg([85, 88, 95],   0.3, true,  false, false); // 연소 잔여 → 연기(상승·소멸)
+      // 불에 닿으면 타는(→불) 원소들
+      const E = this.E;
+      this.flammable = new Set([E.H, E.C, E.S, E.P, E.Na, E.K, E.Li, E.Mg, E.Ca]);
+    }
+
+    this._buildPalette();
+    // 마우스: 강체 도구면 클릭 시 1개 드롭, 물질 도구면 드래그로 칠하기
+    canvas.addEventListener("mousedown", (e) => { this._down = true; this._interact(e, true); });
+    canvas.addEventListener("mousemove", (e) => { if (this._down) this._interact(e, false); });
+    window.addEventListener("mouseup", () => { this._down = false; });
+
+    this._draw(); // 초기 빈 화면
+  },
+
+  _mouseXY(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    return [(e.clientX - rect.left) * (this.canvas.width / rect.width),
+            (e.clientY - rect.top) * (this.canvas.height / rect.height)];
+  },
+
+  // ---- 입력: 강체 드롭 / 물질 칠하기 -------------------------------------
+  _interact(e, isClick) {
+    const [px, py] = this._mouseXY(e);
+    if (this.cfg.isBody) {
+      if (isClick) {                        // 강체는 클릭당 1개 (드래그 연속 생성 X)
+        if (this.cfg.tool === "ball") this._addBall(px, py); else this._addBox(px, py);
+        this._updateCount();
+      }
+    } else {
+      this._paintCells(px, py);             // 물질은 클릭·드래그 모두 칠함
+    }
+  },
+
+  _paintCells(px, py) {
+    const gx = Math.floor(px / this.CELL), gy = Math.floor(py / this.CELL);
+    const r = this.cfg.brush, t = this.cfg.tool;
+    for (let dy = -r; dy <= r; dy++)
+      for (let dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy > r * r) continue;
+        const x = gx + dx, y = gy + dy;
+        if (x < 0 || y < 0 || x >= this.W || y >= this.H) continue;
+        const i = y * this.W + x;
+        if (t === this.T.EMPTY || this.grid[i] === this.T.EMPTY || Math.random() < 0.5) {
+          this.grid[i] = t;
+          this.life[i] = (t === this.T.FIRE) ? (60 + (Math.random() * 50 | 0)) : 0;
+        }
+      }
+  },
+
+  // ---- 강체 생성 (랜덤이면 크기·색 무작위, 아니면 cfg 값) -----------------
+  _addBall(x, y) {
+    const rnd = this.cfg.random;
+    const r = rnd ? (9 + Math.random() * 13) : this.cfg.ballR;
+    const color = rnd ? `hsl(${(Math.random() * 360) | 0} 70% 60%)` : this.cfg.color;
+    const mass = Math.PI * r * r;
+    this.bodies.push({ type: "ball", x, y, vx: 0, vy: 0, r, mass, invMass: 1 / mass,
+      restitution: this.cfg.restitution, friction: this.cfg.friction, color });
+  },
+  _addBox(x, y) {
+    const rnd = this.cfg.random;
+    const hw = rnd ? (9 + Math.random() * 12) : this.cfg.boxW / 2;
+    const hh = rnd ? (9 + Math.random() * 12) : this.cfg.boxH / 2;
+    const color = rnd ? `hsl(${(Math.random() * 360) | 0} 55% 55%)` : this.cfg.color;
+    const mass = 4 * hw * hh;
+    this.bodies.push({ type: "box", x, y, vx: 0, vy: 0, hw, hh, mass, invMass: 1 / mass,
+      restitution: this.cfg.restitution, friction: this.cfg.friction, color });
+  },
+
+  // ---- 이동 판정/스왑 -----------------------------------------------------
+  _swap(i, j) {
+    const g = this.grid, l = this.life, m = this.moved;
+    const t = g[i]; g[i] = g[j]; g[j] = t;
+    const lv = l[i]; l[i] = l[j]; l[j] = lv;
+    m[i] = 1; m[j] = 1;
+  },
+  // src가 dst 칸으로 들어갈 수 있나? (고체·강체 점유칸엔 못 들어감, 더 가벼운 유체/빈칸만)
+  //   bodyMask: 강체(공·박스)가 차지한 칸 → 가루·액체가 그 표면 위에 쌓이/고이도록 막는다.
+  _canMove(srcT, dstIdx) {
+    if (this.bodyMask[dstIdx]) return false;
+    const d = this.grid[dstIdx];
+    if (d === this.T.WALL || d === this.T.ICE) return false;
+    return this.density[d] < this.density[srcT];
+  },
+  _empty(i) { return this.grid[i] === this.T.EMPTY && !this.bodyMask[i]; },
+
+  // ---- 셀 격자 한 프레임 (falling-sand) ----------------------------------
+  _stepGrid() {
+    const { W, H, T } = this, g = this.grid, l = this.life, m = this.moved;
+    m.fill(0);
+    // 아래→위로 훑어야 낙하가 한 프레임에 한 칸씩 자연스럽다.
+    for (let y = H - 1; y >= 0; y--) {
+      // 행마다 좌우 스캔 방향을 무작위로 바꿔 편향 제거
+      const ltr = Math.random() < 0.5;
+      for (let k = 0; k < W; k++) {
+        const x = ltr ? k : (W - 1 - k);
+        const i = y * W + x;
+        if (m[i]) continue;
+        const t = g[i];
+        if (t === T.EMPTY) continue;
+
+        // 원소·생성물(종류 9 이상): 연기=특수, 유리=고정, 기체=상승, 액체=흐름, 그 외=가루.
+        if (t >= this.ELEM_BASE) {
+          if (t === this.SMOKE) this._smoke(x, y, i);
+          else if (this.isStatic[t]) { /* 유리 등 고체: 안 움직임 */ }
+          else if (this.isGas[t]) this._gas(x, y, i);
+          else if (this.isLiquid[t]) this._liquid(x, y, i, t);
+          else this._powder(x, y, i);
+          continue;
+        }
+        switch (t) {
+          case T.SAND:  this._powder(x, y, i); break;
+          case T.WATER: case T.OIL: this._liquid(x, y, i, t); break;
+          case T.STEAM: this._steam(x, y, i); break;
+          case T.FIRE:  this._fire(x, y, i); break;
+          case T.COLD:  this._cold(x, y, i); break;
+          case T.ICE:   this._ice(x, y, i); break;
+          // WALL: 가만히 있음
+        }
+      }
+    }
+  },
+
+  // 가루: 낙하·퇴적. 강체가 점유한 셀(bodyMask)은 못 들어가 → 강체 위에 쌓인다.
+  _powder(x, y, i) {
+    const W = this.W, H = this.H, t = this.grid[i], mask = this.bodyMask;
+    const ok = (dst) => this._canMove(t, dst) && !mask[dst];
+    if (y + 1 < H) {
+      const below = i + W;
+      if (ok(below)) { this._swap(i, below); return; }
+      // 대각 아래로 흘러내림
+      const left = Math.random() < 0.5;
+      const a = left ? -1 : 1;
+      if (x + a >= 0 && x + a < W && ok(below + a)) { this._swap(i, below + a); return; }
+      if (x - a >= 0 && x - a < W && ok(below - a)) { this._swap(i, below - a); return; }
+    }
+  },
+
+  _liquid(x, y, i, t) {
+    const W = this.W, H = this.H;
+    if (y + 1 < H) {
+      const below = i + W;
+      if (this._canMove(t, below)) { this._swap(i, below); return; }
+      const left = Math.random() < 0.5, a = left ? -1 : 1;
+      if (x + a >= 0 && x + a < W && this._canMove(t, below + a)) { this._swap(i, below + a); return; }
+      if (x - a >= 0 && x - a < W && this._canMove(t, below - a)) { this._swap(i, below - a); return; }
+    }
+    // 옆으로 퍼짐
+    const left = Math.random() < 0.5, a = left ? -1 : 1;
+    if (x + a >= 0 && x + a < W && this._canMove(t, i + a)) { this._swap(i, i + a); return; }
+    if (x - a >= 0 && x - a < W && this._canMove(t, i - a)) { this._swap(i, i - a); return; }
+  },
+
+  _steam(x, y, i) {
+    const W = this.W, T = this.T;
+    // 식어서 응결 (작은 확률) — 가스→물
+    if (Math.random() < 0.004) { this.grid[i] = T.WATER; this.life[i] = 0; return; }
+    // 위로 올라감 (빈칸으로만)
+    if (y - 1 >= 0 && this._empty(i - W)) { this._swap(i, i - W); return; }
+    const left = Math.random() < 0.5, a = left ? -1 : 1;
+    if (y - 1 >= 0 && x + a >= 0 && x + a < W && this._empty(i - W + a)) { this._swap(i, i - W + a); return; }
+    if (x + a >= 0 && x + a < W && this._empty(i + a)) { this._swap(i, i + a); return; }
+    if (y === 0 && Math.random() < 0.02) this.grid[i] = T.EMPTY; // 천장에서 흩어짐
+  },
+
+  // 일반 기체 원소(H, He, O, N, ...): 응결 없이 위로 올라가 흩어진다.
+  _gas(x, y, i) {
+    const W = this.W;
+    if (y - 1 >= 0 && this._empty(i - W)) { this._swap(i, i - W); return; }
+    const a = Math.random() < 0.5 ? -1 : 1;
+    if (y - 1 >= 0 && x + a >= 0 && x + a < W && this._empty(i - W + a)) { this._swap(i, i - W + a); return; }
+    if (x + a >= 0 && x + a < W && this._empty(i + a)) this._swap(i, i + a);
+  },
+
+  // 불: 닿는 물질마다 '다른' 반응을 한다(획일적 처리 X). 진짜 연소는 아니고 규칙표.
+  //   물→증기(꺼짐) · 기름→연소 · 얼음→물 · 모래→유리 · 가연원소(H,C,S,Na…)→불(폭발적)
+  //   산소(O)→불이 거세짐(연료) · 금속 등 그 외→반응 안 함(불이 그냥 지나감)
+  //   꺼질 땐 EMPTY(가끔 연기). *증기→비 자동생성은 제거했다.*
+  _fire(x, y, i) {
+    const W = this.W, H = this.H, T = this.T, g = this.grid, l = this.life;
+    const ig = (id) => { g[id] = T.FIRE; l[id] = 45 + (Math.random() * 40 | 0); this.moved[id] = 1; };
+    const nb = [];
+    if (y > 0) nb.push(i - W);
+    if (y < H - 1) nb.push(i + W);
+    if (x > 0) nb.push(i - 1);
+    if (x < W - 1) nb.push(i + 1);
+    let fed = false;   // 연료에 닿았으면 떠오르지 않고 머물며 태운다
+    for (const j of nb) {
+      const nt = g[j];
+      if (nt === T.WATER) {                              // 물 → 증기 (불 꺼짐)
+        g[j] = T.STEAM; l[j] = 0; g[i] = T.EMPTY; l[i] = 0; this.moved[i] = 1; return;
+      }
+      if (nt === T.ICE) { if (Math.random() < 0.08) g[j] = T.WATER; continue; } // 얼음 → 물
+      if (nt === T.OIL) { if (Math.random() < 0.35) ig(j); fed = true; continue; }            // 기름 → 연소
+      if (nt === T.SAND) { fed = true; if (Math.random() < 0.06) { g[j] = this.GLASS; l[j] = 0; this.moved[j] = 1; } continue; } // 모래 → 유리(머물며 가열)
+      if (nt === this.E.O) { if (Math.random() < 0.6) ig(j); l[i] = Math.min(110, l[i] + 6); fed = true; continue; } // 산소 → 불 거세짐
+      if (nt === this.E.H && Math.random() < 0.9) { ig(j); l[i] = Math.min(110, l[i] + 10); fed = true; continue; }   // 수소 → 폭발적
+      if (this.flammable.has(nt)) { fed = true; if (Math.random() < 0.25) ig(j); }            // 그 밖 가연 원소 → 연소
+    }
+    // 연료에 안 닿았을 때만 위로 일렁임(닿았으면 머물며 태움)
+    if (!fed && y > 0 && this._empty(i - W) && Math.random() < 0.5) this._swap(i, i - W);
+    // 수명 소모 → 꺼지면 EMPTY(가끔 연기). 더 이상 증기(비) 안 만든다.
+    if (l[i] <= 1) { g[i] = (Math.random() < 0.10) ? this.SMOKE : T.EMPTY; l[i] = 0; }
+    else l[i] -= 1;
+  },
+
+  // 연기: 위로 올라가며 옅어져 사라진다(상승 가스 + 소멸).
+  _smoke(x, y, i) {
+    const W = this.W, T = this.T;
+    if (Math.random() < 0.05) { this.grid[i] = T.EMPTY; return; }
+    if (y - 1 >= 0 && this._empty(i - W)) { this._swap(i, i - W); return; }
+    const a = Math.random() < 0.5 ? -1 : 1;
+    if (y - 1 >= 0 && x + a >= 0 && x + a < W && this._empty(i - W + a)) { this._swap(i, i - W + a); return; }
+    if (x + a >= 0 && x + a < W && this._empty(i + a)) this._swap(i, i + a);
+    if (y === 0 && Math.random() < 0.05) this.grid[i] = T.EMPTY;
+  },
+
+  // ---- 원소간 반응 규칙표 (인접 셀쌍을 보고 변환) ------------------------
+  //   *** 진짜 화학 아님 — 손으로 적은 규칙. ***
+  //   각 셀의 오른쪽·아래 이웃만 보면 모든 인접쌍을 한 번씩 검사하게 된다.
+  _reactGrid() {
+    const W = this.W, H = this.H, g = this.grid;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (g[i] === this.T.EMPTY) continue;
+        if (x + 1 < W) this._pairReact(i, i + 1);
+        if (y + 1 < H) this._pairReact(i, i + W);
+      }
+  },
+
+  _pairReact(ia, ib) {
+    const g = this.grid, l = this.life, E = this.E, T = this.T;
+    const a = g[ia], b = g[ib];
+    if (a === b) return;
+    // 순서 무관하게 (t1,t2)쌍이면 (v1,v2)로 바꾼다. 확률 p.
+    const rx = (t1, t2, v1, v2, p) => {
+      if (a === t1 && b === t2) { if (Math.random() < p) { g[ia] = v1; g[ib] = v2; l[ia] = 0; l[ib] = 0; } return true; }
+      if (a === t2 && b === t1) { if (Math.random() < p) { g[ia] = v2; g[ib] = v1; l[ia] = 0; l[ib] = 0; } return true; }
+      return false;
+    };
+    // 먼저 매칭되는 규칙 하나만 적용 (한 쌍은 한 반응)
+    if (rx(E.H, E.O, T.WATER, T.WATER, 0.25)) return;        // 수소+산소 → 물
+    if (rx(E.Na, E.Cl, this.SALT, this.SALT, 0.5)) return;   // 나트륨+염소 → 소금
+    if (rx(E.K, E.Cl, this.SALT, this.SALT, 0.5)) return;    // 칼륨+염소 → 소금(KCl)
+    if (rx(E.Na, T.WATER, T.FIRE, T.STEAM, 0.35)) return;    // 나트륨+물 → 불+증기(격렬)
+    if (rx(E.K, T.WATER, T.FIRE, T.STEAM, 0.45)) return;     // 칼륨+물 → 불+증기
+    if (rx(E.Li, T.WATER, T.FIRE, T.STEAM, 0.22)) return;    // 리튬+물 → 불+증기
+    if (rx(E.Fe, E.O, this.RUST, T.EMPTY, 0.06)) return;     // 철+산소 → 녹(천천히)
+    if (rx(E.Fe, T.WATER, this.RUST, T.WATER, 0.012)) return;// 철+물 → 녹(물에 담그면 천천히 부식)
+    if (rx(E.Cu, E.O, this.RUST, T.EMPTY, 0.02)) return;     // 구리+산소 → 녹(더 천천히)
+    if (rx(E.Mg, E.O, T.FIRE, T.FIRE, 0.05)) return;         // 마그네슘+산소 → 발화
+  },
+
+  // 냉기: 가라앉으며 물→얼음, 증기→물 로 얼린다. 수명 있음.
+  _cold(x, y, i) {
+    const W = this.W, H = this.H, T = this.T, g = this.grid, l = this.life;
+    const nb = [];
+    if (y > 0) nb.push(i - W);
+    if (y < H - 1) nb.push(i + W);
+    if (x > 0) nb.push(i - 1);
+    if (x < W - 1) nb.push(i + 1);
+    for (const j of nb) {
+      if (g[j] === T.WATER && Math.random() < 0.25) { g[j] = T.ICE; l[j] = 0; }
+      else if (g[j] === T.STEAM) { g[j] = T.WATER; l[j] = 0; }
+    }
+    if (l[i] === 0) l[i] = 70;            // 첫 등장 시 수명 부여
+    if (l[i] <= 1) { g[i] = T.EMPTY; l[i] = 0; return; }
+    l[i] -= 1;
+    // 아래로 가라앉음(빈칸), 못 가면 옆으로
+    if (y + 1 < H && this._empty(i + W)) { this._swap(i, i + W); return; }
+    const a = Math.random() < 0.5 ? -1 : 1;
+    if (x + a >= 0 && x + a < W && this._empty(i + a)) this._swap(i, i + a);
+  },
+
+  // 얼음: 고체. 아주 천천히 녹아 물이 됨.
+  _ice(x, y, i) {
+    if (Math.random() < 0.0006) { this.grid[i] = this.T.WATER; this.life[i] = 0; }
+  },
+
+  // ======================= 강체(공·박스) 물리 =============================
+  // 접촉 법선 n(a→b)과 침투깊이 pen. (회전 없는 축정렬 박스 = 근사)
+  _contact(a, b) {
+    if (a.type === "ball" && b.type === "ball") {
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d = Math.hypot(dx, dy) || 1e-6;
+      const pen = a.r + b.r - d;
+      if (pen <= 0) return null;
+      return { nx: dx / d, ny: dy / d, pen };
+    }
+    if (a.type === "box" && b.type === "box") {
+      const ox = (a.hw + b.hw) - Math.abs(b.x - a.x);
+      const oy = (a.hh + b.hh) - Math.abs(b.y - a.y);
+      if (ox <= 0 || oy <= 0) return null;
+      if (ox < oy) return { nx: Math.sign(b.x - a.x) || 1, ny: 0, pen: ox };
+      return { nx: 0, ny: Math.sign(b.y - a.y) || 1, pen: oy };
+    }
+    // 공-박스
+    const c = a.type === "ball" ? a : b;
+    const r = a.type === "ball" ? b : a;
+    const cx = Math.max(r.x - r.hw, Math.min(c.x, r.x + r.hw));
+    const cy = Math.max(r.y - r.hh, Math.min(c.y, r.y + r.hh));
+    const dx = c.x - cx, dy = c.y - cy;
+    const d = Math.hypot(dx, dy);
+    if (d > c.r) return null;
+    let nx, ny, pen;
+    if (d < 1e-6) {
+      const left = c.x - (r.x - r.hw), right = (r.x + r.hw) - c.x;
+      const top = c.y - (r.y - r.hh), bot = (r.y + r.hh) - c.y;
+      const m = Math.min(left, right, top, bot);
+      if (m === left) { nx = -1; ny = 0; } else if (m === right) { nx = 1; ny = 0; }
+      else if (m === top) { nx = 0; ny = -1; } else { nx = 0; ny = 1; }
+      pen = c.r + m;
+    } else { nx = dx / d; ny = dy / d; pen = c.r - d; }
+    if (a.type === "ball") { nx = -nx; ny = -ny; } // a가 공이면 뒤집어 a→b로
+    return { nx, ny, pen };
+  },
+
+  // 임펄스 + 마찰 + 위치보정 (n 은 a→b). 정적체는 invMass=0 으로 자동 처리.
+  _resolve(a, b, n) {
+    const { nx, ny, pen } = n;
+    const invSum = a.invMass + b.invMass;
+    if (invSum === 0) return;
+    const slop = 0.5, percent = 0.8;
+    const corr = (Math.max(pen - slop, 0) / invSum) * percent;
+    a.x -= nx * corr * a.invMass; a.y -= ny * corr * a.invMass;
+    b.x += nx * corr * b.invMass; b.y += ny * corr * b.invMass;
+    let rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+    const vn = rvx * nx + rvy * ny;
+    if (vn > 0) return;
+    const e = Math.min(a.restitution, b.restitution);
+    const j = -(1 + e) * vn / invSum;
+    const ix = j * nx, iy = j * ny;
+    a.vx -= ix * a.invMass; a.vy -= iy * a.invMass;
+    b.vx += ix * b.invMass; b.vy += iy * b.invMass;
+    rvx = b.vx - a.vx; rvy = b.vy - a.vy;
+    let tx = rvx - (rvx * nx + rvy * ny) * nx;
+    let ty = rvy - (rvx * nx + rvy * ny) * ny;
+    const tl = Math.hypot(tx, ty);
+    if (tl > 1e-6) {
+      tx /= tl; ty /= tl;
+      let jt = -(rvx * tx + rvy * ty) / invSum;
+      const mu = Math.sqrt(a.friction * b.friction);
+      jt = Math.max(-j * mu, Math.min(jt, j * mu));
+      a.vx -= jt * tx * a.invMass; a.vy -= jt * ty * a.invMass;
+      b.vx += jt * tx * b.invMass; b.vy += jt * ty * b.invMass;
+    }
+  },
+
+  // 캔버스 벽 충돌
+  _walls(b) {
+    const W = this.canvas.width, H = this.canvas.height;
+    const hx = b.type === "ball" ? b.r : b.hw;
+    const hy = b.type === "ball" ? b.r : b.hh;
+    const e = b.restitution, mu = b.friction;
+    if (b.y + hy > H) { b.y = H - hy; if (b.vy > 0) b.vy = -b.vy * e; b.vx *= (1 - mu); }
+    if (b.y - hy < 0) { b.y = hy; if (b.vy < 0) b.vy = -b.vy * e; }
+    if (b.x - hx < 0) { b.x = hx; if (b.vx < 0) b.vx = -b.vx * e; b.vy *= (1 - mu); }
+    if (b.x + hx > W) { b.x = W - hx; if (b.vx > 0) b.vx = -b.vx * e; b.vy *= (1 - mu); }
+  },
+
+  // =================== 강체 ↔ 셀 격자 결합(coupling) ======================
+  // 셀이 강체에 '단단한 장애물'인가? (벽·얼음·모래·가루원소 = 고체)
+  _cellSolid(t) {
+    const T = this.T;
+    return t === T.WALL || t === T.ICE || t === T.SAND ||
+           (t >= this.ELEM_BASE && !this.isGas[t]);
+  },
+
+  // 강체가 점유한 셀을 마스크에 기록 (가루·액체가 그 위에 쌓이도록)
+  _rasterizeBodies() {
+    const W = this.W, H = this.H, CELL = this.CELL, mask = this.bodyMask;
+    mask.fill(0);
+    for (const b of this.bodies) {
+      const hx = b.type === "ball" ? b.r : b.hw, hy = b.type === "ball" ? b.r : b.hh;
+      const gx0 = Math.max(0, Math.floor((b.x - hx) / CELL)), gx1 = Math.min(W - 1, Math.floor((b.x + hx) / CELL));
+      const gy0 = Math.max(0, Math.floor((b.y - hy) / CELL)), gy1 = Math.min(H - 1, Math.floor((b.y + hy) / CELL));
+      for (let gy = gy0; gy <= gy1; gy++)
+        for (let gx = gx0; gx <= gx1; gx++) {
+          if (b.type === "ball") {
+            const ccx = (gx + 0.5) * CELL - b.x, ccy = (gy + 0.5) * CELL - b.y;
+            if (ccx * ccx + ccy * ccy > b.r * b.r) continue;
+          }
+          mask[gy * W + gx] = 1;
+        }
+    }
+  },
+
+  // 강체를 주변 고체 셀들과 충돌시킨다(각 셀을 정적 박스로 보고 _resolve 재사용).
+  _collideCells(b) {
+    const W = this.W, H = this.H, CELL = this.CELL, cb = this._cellBody;
+    const hx = b.type === "ball" ? b.r : b.hw, hy = b.type === "ball" ? b.r : b.hh;
+    const gx0 = Math.max(0, Math.floor((b.x - hx) / CELL)), gx1 = Math.min(W - 1, Math.floor((b.x + hx) / CELL));
+    const gy0 = Math.max(0, Math.floor((b.y - hy) / CELL)), gy1 = Math.min(H - 1, Math.floor((b.y + hy) / CELL));
+    cb.restitution = b.restitution; cb.friction = b.friction;
+    for (let gy = gy0; gy <= gy1; gy++)
+      for (let gx = gx0; gx <= gx1; gx++) {
+        if (!this._cellSolid(this.grid[gy * W + gx])) continue;
+        cb.x = (gx + 0.5) * CELL; cb.y = (gy + 0.5) * CELL;
+        const ct = this._contact(b, cb);
+        if (ct) this._resolve(b, cb, ct);
+      }
+  },
+
+  // 부력 + 액체 점성: 강체 둘레를 샘플링해 '아래쪽이 액체에 잠긴 정도'로 띄운다.
+  //   액체는 이제 강체 안으로 못 들어오므로(마스크), 내부가 아니라 둘레를 본다.
+  //   강체 중심보다 아래(py>=중심)인 샘플만 세서, 위에 고인 물이 띄우는 오류를 막는다.
+  _buoyancy(b) {
+    const W = this.W, H = this.H, CELL = this.CELL, T = this.T;
+    const pts = [];
+    if (b.type === "ball") {
+      const K = 16, rr = b.r + CELL * 0.5;
+      for (let a = 0; a < K; a++) { const ang = a / K * 2 * Math.PI; pts.push([b.x + rr * Math.cos(ang), b.y + rr * Math.sin(ang)]); }
+    } else {
+      const m = CELL * 0.5;
+      for (let s = -1; s <= 1; s++) {
+        pts.push([b.x + s * b.hw, b.y + b.hh + m]);   // 아래 변
+        pts.push([b.x + s * b.hw, b.y - b.hh - m]);   // 위 변
+        pts.push([b.x - b.hw - m, b.y + s * b.hh]);   // 좌
+        pts.push([b.x + b.hw + m, b.y + s * b.hh]);   // 우
+      }
+    }
+    let water = 0, oil = 0, n = 0;
+    for (const [px, py] of pts) {
+      if (py < b.y) continue;                          // 중심 위쪽 샘플은 제외(아래 잠김만)
+      const gx = Math.floor(px / CELL), gy = Math.floor(py / CELL);
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) continue;
+      n++;
+      const t = this.grid[gy * W + gx];
+      if (t === T.WATER) water++;
+      else if (t === T.OIL) oil++;
+      else if (t >= this.ELEM_BASE && this.isLiquid[t]) water++; // Br 등 액체 원소
+    }
+    if (n === 0 || water + oil === 0) return;
+    const fW = water / n, fO = oil / n, frac = Math.min(1, fW + fO);
+    b.vy -= this.cfg.gravity * (fW * 1.95 + fO * 1.2);  // 물은 강하게 뜸(>중력), 기름 약하게
+    const drag = 0.12 * frac; b.vx *= (1 - drag); b.vy *= (1 - drag);
+  },
+
+  // 강체 한 프레임: 중력→적분→(셀충돌+강체충돌+벽)×반복→부력
+  _stepBodies() {
+    const g = this.cfg.gravity, bs = this.bodies;
+    for (const b of bs) { b.vy += g; b.x += b.vx; b.y += b.vy; }
+    for (let iter = 0; iter < 4; iter++) {
+      for (let i = 0; i < bs.length; i++)
+        for (let k = i + 1; k < bs.length; k++) {
+          const ct = this._contact(bs[i], bs[k]);
+          if (ct) this._resolve(bs[i], bs[k], ct);
+        }
+      for (const b of bs) { this._collideCells(b); this._walls(b); }
+    }
+    for (const b of bs) this._buoyancy(b);
+  },
+
+  // ---- 통합 한 프레임: 반응 → 강체마스크 → 셀 이동 → 강체 물리 ----------
+  _step() {
+    this._reactGrid();      // 인접 셀쌍 반응(원소 결합 등)
+    this._rasterizeBodies();
+    this._stepGrid();       // falling-sand 이동
+    this._stepBodies();     // 강체 + 강체↔셀 결합
+  },
+
+  // ---- 렌더 ---------------------------------------------------------------
+  _draw() {
+    const { W, H } = this, g = this.grid, l = this.life, data = this.img.data, C = this.colors;
+    for (let i = 0; i < g.length; i++) {
+      const t = g[i];
+      let r, gg, b;
+      if (t === this.T.FIRE) {            // 불은 수명에 따라 노랑↔빨강 깜빡임
+        const f = l[i] / 110;
+        r = 255; gg = 80 + (f * 150 | 0); b = 20;
+      } else { const c = C[t]; r = c[0]; gg = c[1]; b = c[2]; }
+      const p = i * 4;
+      data[p] = r; data[p + 1] = gg; data[p + 2] = b; data[p + 3] = 255;
+    }
+    this.offCtx.putImageData(this.img, 0, 0);
+    const ctx = this.canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.off, 0, 0, this.canvas.width, this.canvas.height); // 셀 격자 배경
+    // 강체를 그 위에 그린다 (연속 물체는 셀 위 레이어)
+    for (const b of this.bodies) {
+      ctx.fillStyle = b.color;
+      ctx.strokeStyle = "rgba(0,0,0,0.4)"; ctx.lineWidth = 1;
+      if (b.type === "ball") {
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      } else {
+        ctx.fillRect(b.x - b.hw, b.y - b.hh, b.hw * 2, b.hh * 2);
+        ctx.strokeRect(b.x - b.hw, b.y - b.hh, b.hw * 2, b.hh * 2);
+      }
+    }
+  },
+
+  _loop() { this._step(); this._draw(); this.raf = requestAnimationFrame(() => this._loop()); },
+  start() { if (!this.raf) this._loop(); },
+  stop()  { cancelAnimationFrame(this.raf); this.raf = 0; },
+
+  // ---- 팔레트 (강체 도구 + 물질 도구 통합) -------------------------------
+  _buildPalette() {
+    const c = this.cfg, T = this.T;
+    const el = document.createElement("div");
+    let html = `
+      <div class="mlabel" style="margin-top:0;color:#58a6ff">강체 (고전물리)</div>
+      <div style="display:flex;gap:6px">
+        <button class="tool-sel active" data-body="ball" style="flex:1">● 공</button>
+        <button class="tool-sel" data-body="box" style="flex:1">■ 박스</button>
+      </div>
+      <div style="margin:8px 0">
+        <canvas data-preview width="144" height="144"
+          style="display:block;width:100%;background:#06080d;border:1px solid #30363d;border-radius:6px"></canvas>
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#c9d1d9;cursor:pointer;margin-top:6px">
+          <input data-random type="checkbox" checked> 랜덤 (크기·색 무작위)
+        </label>
+      </div>
+      <div data-size="ball">
+        <label class="mlabel">반지름 <span data-out="ballR">16</span></label>
+        <input data-cfg="ballR" type="range" min="5" max="40" step="1" value="16">
+      </div>
+      <div data-size="box" style="display:none">
+        <label class="mlabel">가로폭 <span data-out="boxW">30</span></label>
+        <input data-cfg="boxW" type="range" min="8" max="90" step="1" value="30">
+        <label class="mlabel">세로폭 <span data-out="boxH">30</span></label>
+        <input data-cfg="boxH" type="range" min="8" max="90" step="1" value="30">
+      </div>
+      <label class="mlabel">색상</label>
+      <input data-color type="color" value="#58a6ff"
+        style="width:100%;height:28px;background:#06080d;border:1px solid #30363d;border-radius:6px;cursor:pointer">
+    `;
+
+    // 물질 도구 (falling-sand)
+    const items = [
+      ["모래", T.SAND], ["물", T.WATER], ["기름", T.OIL], ["불", T.FIRE],
+      ["증기", T.STEAM], ["얼음", T.ICE], ["냉기", T.COLD], ["벽", T.WALL],
+      ["지우개", T.EMPTY],
+    ];
+    html += '<div class="mlabel" style="margin-top:16px;color:#58a6ff">물질 (화학 · falling-sand)</div>';
+    html += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px">';
+    for (const [name, t] of items)
+      html += `<button class="tool-sel" data-mat="${t}" style="font-size:12px">${name}</button>`;
+    html += '</div>';
+    html += '<div class="mlabel" style="margin-top:12px">원소 · 주기율표 1–50</div>';
+    html += '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:4px">';
+    for (let idx = 0; idx < this.ELEMENTS.length; idx++) {
+      const e = this.ELEMENTS[idx], t = this.ELEM_BASE + idx;
+      const col = `rgb(${e.c[0]},${e.c[1]},${e.c[2]})`;
+      html += `<button class="tool-sel" data-mat="${t}" title="${e.z}번 ${e.sym} (${e.ph === "gas" ? "기체·상승" : "고체·낙하"})"
+        style="padding:4px 0;font-size:11px;border-bottom:2px solid ${col}">${e.sym}</button>`;
+    }
+    html += '</div>';
+    html += `<label class="mlabel">브러시 크기 <span data-out="brush">4</span></label>
+      <input data-brush type="range" min="0" max="12" step="1" value="4">
+
+      <hr style="border:none;border-top:1px solid #21262d;margin:14px 0">
+      <label class="mlabel" style="margin-top:0">중력 <span data-out="gravity">0.45</span></label>
+      <input data-cfg="gravity" type="range" min="0" max="1.2" step="0.01" value="0.45">
+      <label class="mlabel">탄성 <span data-out="restitution">0.35</span></label>
+      <input data-cfg="restitution" type="range" min="0" max="0.9" step="0.01" value="0.35">
+      <label class="mlabel">마찰 <span data-out="friction">0.06</span></label>
+      <input data-cfg="friction" type="range" min="0" max="0.4" step="0.01" value="0.06">
+      <div style="display:flex;gap:6px;margin-top:14px">
+        <button data-act="rain" style="flex:1">랜덤 공 25개</button>
+        <button data-act="clear" style="flex:1">전체 지우기</button>
+      </div>
+      <div class="mcount" data-count>강체: 0개</div>`;
+    el.innerHTML = html;
+
+    // 도구 선택(강체/물질 공용). 강체면 isBody=true, 물질이면 셀종류 정수.
+    el.querySelectorAll(".tool-sel").forEach(btn =>
+      btn.addEventListener("click", () => {
+        if (btn.dataset.body) { c.isBody = true; c.tool = btn.dataset.body;
+          el.querySelector('[data-size="ball"]').style.display = c.tool === "ball" ? "" : "none";
+          el.querySelector('[data-size="box"]').style.display = c.tool === "box" ? "" : "none";
+        } else { c.isBody = false; c.tool = parseInt(btn.dataset.mat, 10); }
+        el.querySelectorAll(".tool-sel").forEach(b => b.classList.toggle("active", b === btn));
+        this._updatePreview();
+      }));
+
+    // 숫자 슬라이더(크기·중력·탄성·마찰)
+    el.querySelectorAll("input[data-cfg]").forEach(inp =>
+      inp.addEventListener("input", () => {
+        const k = inp.dataset.cfg, v = parseFloat(inp.value);
+        c[k] = v;
+        const out = el.querySelector(`[data-out="${k}"]`);
+        if (out) out.textContent = (k === "ballR" || k === "boxW" || k === "boxH") ? v : v.toFixed(2);
+        if (k === "restitution" || k === "friction") for (const b of this.bodies) b[k] = v;
+        this._updatePreview();
+      }));
+    el.querySelector("[data-brush]").addEventListener("input", (e) => {
+      c.brush = parseInt(e.target.value, 10);
+      el.querySelector('[data-out="brush"]').textContent = e.target.value;
+    });
+
+    // 랜덤 체크 + 색상
+    const rnd = el.querySelector("[data-random]");
+    const syncRandom = () => {
+      c.random = rnd.checked;
+      el.querySelectorAll('[data-size] input, [data-color]').forEach(inp => {
+        inp.disabled = c.random; inp.style.opacity = c.random ? 0.4 : 1;
+      });
+      this._updatePreview();
+    };
+    rnd.addEventListener("change", syncRandom);
+    el.querySelector("[data-color]").addEventListener("input", (e) => { c.color = e.target.value; this._updatePreview(); });
+
+    // 버튼
+    el.querySelector('[data-act="clear"]').addEventListener("click", () => {
+      this.bodies.length = 0; this.grid.fill(0); this.life.fill(0); this._updateCount();
+    });
+    el.querySelector('[data-act="rain"]').addEventListener("click", () => {
+      const W = this.canvas.width;
+      for (let i = 0; i < 25; i++) {
+        const x = 40 + Math.random() * (W - 80), y = 30 + Math.random() * 120;
+        if (Math.random() < 0.6) this._addBall(x, y); else this._addBox(x, y);
+      }
+      this._updateCount();
+    });
+
+    this.palette = el;
+    this._preview = el.querySelector("[data-preview]");
+    syncRandom();
+  },
+
+  _updatePreview() {
+    if (!this._preview) return;
+    const c = this.cfg, pctx = this._preview.getContext("2d"), S = 144;
+    pctx.clearRect(0, 0, S, S);
+    if (!c.isBody) {                         // 물질 도구일 땐 프리뷰 무의미
+      pctx.fillStyle = "#6e7681"; pctx.font = "20px monospace";
+      pctx.textAlign = "center"; pctx.textBaseline = "middle";
+      pctx.fillText("물질 도구", S / 2, S / 2); return;
+    }
+    if (c.random) {
+      pctx.fillStyle = "#6e7681"; pctx.font = "48px monospace";
+      pctx.textAlign = "center"; pctx.textBaseline = "middle";
+      pctx.fillText("?", S / 2, S / 2); return;
+    }
+    pctx.fillStyle = c.color; pctx.strokeStyle = "rgba(0,0,0,0.4)"; pctx.lineWidth = 1.5;
+    const maxD = S - 20;
+    if (c.tool === "ball") {
+      const r = Math.min(c.ballR, maxD / 2);
+      pctx.beginPath(); pctx.arc(S / 2, S / 2, r, 0, Math.PI * 2); pctx.fill(); pctx.stroke();
+    } else {
+      const sc = Math.min(maxD / c.boxW, maxD / c.boxH, 1), w = c.boxW * sc, h = c.boxH * sc;
+      pctx.fillRect((S - w) / 2, (S - h) / 2, w, h); pctx.strokeRect((S - w) / 2, (S - h) / 2, w, h);
+    }
+  },
+
+  _updateCount() {
+    if (!this.palette) return;
+    this.palette.querySelector("[data-count]").textContent = "강체: " + this.bodies.length + "개";
+  },
+};
+
+// =========================================================================
+// 양자 모드: 1D 시간의존 슈뢰딩거 방정식을 split-step Fourier로 시간발전.
+//
+//   i ∂ψ/∂t = [ -1/2 ∂²/∂x² + V(x) ] ψ      (단위: ℏ=1, m=1)
+//
+//   split-step Fourier: 운동에너지(미분)는 운동량공간에서 곱셈이 되므로,
+//     ψ ← e^{-iV·dt/2} · IFFT[ e^{-i(k²/2)dt} · FFT[ e^{-iV·dt/2} ψ ] ]
+//   퍼텐셜 반스텝(실공간) → 운동 풀스텝(k공간) → 퍼텐셜 반스텝. 대칭분할이라
+//   dt²까지 정확. FFT는 외부 라이브러리 없이 직접 구현(아래 _fft).
+//
+//   *** 여기가 '바닥 법칙'이다. 거시·분자 모드와 달리 이건 진짜 QM을 푼다. ***
+//   다만 봉합한 근사: (1) 1차원 (2) 단일 입자(다체 아님) (3) 비상대론
+//   (4) 경계는 주기적 FFT라 흡수층(imaginary-ish 감쇠 마스크)으로 인위 봉합
+//   (5) '측정'은 진짜 붕괴가 아니라 |ψ|²에서 위치 1개 뽑아 좁은 가우시안으로
+//       갈아끼우는 만화적 근사 — 측정문제는 물리학도 아직 못 푼다.
+// =========================================================================
+const QuantumMode = {
+  id: "quantum",
+  label: "양자 모드",
+  approxNote: "근사: 1D 단일입자 슈뢰딩거를 split-step Fourier로 풀음. 경계=흡수층, '측정'=|ψ|² 샘플링 후 붕괴(만화적).",
+  palette: null,
+  canvas: null,
+  raf: 0,
+
+  N: 1024,          // 격자점 (2의 거듭제곱: FFT용)
+  L: 24,            // 공간 영역 길이
+  dx: 0, dt: 0.0015, substeps: 12,
+  x: null, k: null, // 좌표·파수 배열
+  re: null, im: null, // ψ 실수/허수부
+  V: null,          // 퍼텐셜
+  kRe: null, kIm: null, // 운동 위상 e^{-i k²/2 dt}
+  mask: null,       // 경계 흡수 마스크
+  initPeak: 1,      // 표시 스케일 기준
+  measuredX: null, measureFlash: 0,
+  cfg: { k0: 9, barrierH: 60, brush: 8 },
+  _down: false,
+
+  init(canvas) {
+    this.canvas = canvas;
+    this.dx = this.L / this.N;
+    const N = this.N;
+    this.x = new Float64Array(N);
+    this.k = new Float64Array(N);
+    this.re = new Float64Array(N);
+    this.im = new Float64Array(N);
+    this.V = new Float64Array(N);
+    this.kRe = new Float64Array(N);
+    this.kIm = new Float64Array(N);
+    this.mask = new Float64Array(N);
+
+    // 좌표 + 파수(FFT 순서: 0..N/2-1 양수, N/2..N-1 음수) + 운동 위상
+    const dk = 2 * Math.PI / this.L;
+    for (let i = 0; i < N; i++) {
+      this.x[i] = i * this.dx;
+      const kk = (i < N / 2 ? i : i - N) * dk;
+      this.k[i] = kk;
+      const th = -(kk * kk / 2) * this.dt; // e^{-i k²/2 dt}
+      this.kRe[i] = Math.cos(th); this.kIm[i] = Math.sin(th);
+    }
+    // 흡수 마스크: 양 끝 ~8%에서 부드럽게 감쇠(주기경계로 되돌아오는 것 방지)
+    const w = Math.floor(N * 0.08);
+    for (let i = 0; i < N; i++) {
+      let d = 0;
+      if (i < w) d = (w - i) / w;
+      else if (i > N - 1 - w) d = (i - (N - 1 - w)) / w;
+      this.mask[i] = Math.exp(-2.5 * d * d);
+    }
+
+    this._launch();   // 초기 파동 패킷
+    // 첫 화면이 비지 않게 기본 장벽 하나 세워둔다(바로 산란이 보이도록).
+    const bc = this.N * 0.55 | 0;
+    for (let i = bc - 9; i <= bc + 9; i++) this.V[i] = 50;
+    this._buildPalette();
+
+    // 마우스로 퍼텐셜 그리기
+    canvas.addEventListener("mousedown", (e) => { this._down = true; this._paintV(e); });
+    canvas.addEventListener("mousemove", (e) => { if (this._down) this._paintV(e); });
+    window.addEventListener("mouseup", () => { this._down = false; });
+
+    this._draw();
+  },
+
+  // ---- 초기 가우시안 파동 패킷 (오른쪽으로 운동량 k0) ---------------------
+  _launch() {
+    const N = this.N, x0 = this.L * 0.22, sig = 0.9, k0 = this.cfg.k0;
+    for (let i = 0; i < N; i++) {
+      const dxp = this.x[i] - x0;
+      const env = Math.exp(-(dxp * dxp) / (2 * sig * sig));
+      this.re[i] = env * Math.cos(k0 * this.x[i]);
+      this.im[i] = env * Math.sin(k0 * this.x[i]);
+    }
+    this._normalize();
+    // 표시 스케일 기준 = 초기 |ψ|² 최댓값
+    let mx = 0;
+    for (let i = 0; i < N; i++) { const p = this.re[i] * this.re[i] + this.im[i] * this.im[i]; if (p > mx) mx = p; }
+    this.initPeak = mx || 1;
+    this.measuredX = null;
+  },
+
+  _normalize() {
+    const N = this.N; let s = 0;
+    for (let i = 0; i < N; i++) s += this.re[i] * this.re[i] + this.im[i] * this.im[i];
+    s *= this.dx;
+    const f = 1 / Math.sqrt(s || 1);
+    for (let i = 0; i < N; i++) { this.re[i] *= f; this.im[i] *= f; }
+  },
+
+  // ---- FFT (반복형 Cooley-Tukey, in-place, 직접 구현) --------------------
+  _fft(re, im, inverse) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {       // 비트 반전 정렬
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = 2 * Math.PI / len * (inverse ? 1 : -1);
+      const wr = Math.cos(ang), wi = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let cwr = 1, cwi = 0;
+        for (let p = 0; p < len / 2; p++) {
+          const a = i + p, b = a + len / 2;
+          const xr = re[b] * cwr - im[b] * cwi;
+          const xi = re[b] * cwi + im[b] * cwr;
+          re[b] = re[a] - xr; im[b] = im[a] - xi;
+          re[a] += xr;        im[a] += xi;
+          const ncwr = cwr * wr - cwi * wi;
+          cwi = cwr * wi + cwi * wr; cwr = ncwr;
+        }
+      }
+    }
+    if (inverse) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+  },
+
+  // ---- 한 번의 split-step ------------------------------------------------
+  _stepOnce() {
+    const N = this.N, re = this.re, im = this.im, dt = this.dt;
+    // 1) 퍼텐셜 반스텝: ψ *= e^{-i V dt/2}
+    for (let i = 0; i < N; i++) {
+      const th = -(this.V[i] / 2) * dt, c = Math.cos(th), s = Math.sin(th);
+      const r = re[i], m = im[i];
+      re[i] = r * c - m * s; im[i] = r * s + m * c;
+    }
+    // 2) k공간으로 → 운동 풀스텝 → 실공간
+    this._fft(re, im, false);
+    for (let i = 0; i < N; i++) {
+      const r = re[i], m = im[i], c = this.kRe[i], s = this.kIm[i];
+      re[i] = r * c - m * s; im[i] = r * s + m * c;
+    }
+    this._fft(re, im, true);
+    // 3) 퍼텐셜 반스텝
+    for (let i = 0; i < N; i++) {
+      const th = -(this.V[i] / 2) * dt, c = Math.cos(th), s = Math.sin(th);
+      const r = re[i], m = im[i];
+      re[i] = r * c - m * s; im[i] = r * s + m * c;
+    }
+    // 4) 경계 흡수 (재정규화 안 함 — 빠져나간 확률은 진짜 잃은 것으로 본다)
+    for (let i = 0; i < N; i++) { re[i] *= this.mask[i]; im[i] *= this.mask[i]; }
+  },
+
+  // ---- 측정: |ψ|²에서 위치 1개 뽑아 좁은 가우시안으로 붕괴 ---------------
+  _measure() {
+    const N = this.N;
+    // 누적분포에서 샘플링
+    let total = 0;
+    for (let i = 0; i < N; i++) total += this.re[i] * this.re[i] + this.im[i] * this.im[i];
+    let r = Math.random() * total, idx = N - 1, acc = 0;
+    for (let i = 0; i < N; i++) { acc += this.re[i] * this.re[i] + this.im[i] * this.im[i]; if (acc >= r) { idx = i; break; } }
+    const xm = this.x[idx], sigC = 0.35;
+    // 붕괴: 위치 고유상태에 가까운 좁은 가우시안(위상 0). 측정문제는 봉합.
+    for (let i = 0; i < N; i++) {
+      const d = this.x[i] - xm;
+      this.re[i] = Math.exp(-(d * d) / (2 * sigC * sigC));
+      this.im[i] = 0;
+    }
+    this._normalize();
+    this.measuredX = xm; this.measureFlash = 40;
+  },
+
+  // ---- 퍼텐셜 그리기 ------------------------------------------------------
+  _paintV(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = (e.clientX - rect.left) * (this.canvas.width / rect.width);
+    const center = Math.round(px / this.canvas.width * this.N);
+    const b = this.cfg.brush, h = this.cfg.barrierH;
+    for (let i = center - b; i <= center + b; i++)
+      if (i >= 0 && i < this.N) this.V[i] = h;
+  },
+
+  // ---- 렌더 ---------------------------------------------------------------
+  _draw() {
+    const ctx = this.canvas.getContext("2d"), W = this.canvas.width, H = this.canvas.height, N = this.N;
+    ctx.fillStyle = "#05070d"; ctx.fillRect(0, 0, W, H);
+    const base = H - 40;                    // 플롯 바닥선
+    const plotH = H - 90;
+    const vScale = plotH / 110;             // V 표시 스케일(높이 슬라이더 최대 ~110)
+    const pScale = (plotH * 0.85) / this.initPeak;
+
+    // 바닥선
+    ctx.strokeStyle = "#1c2433"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, base); ctx.lineTo(W, base); ctx.stroke();
+
+    // 퍼텐셜 V(x): 회색 채움
+    ctx.fillStyle = "rgba(120,130,150,0.30)";
+    ctx.strokeStyle = "rgba(160,170,190,0.6)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, base);
+    for (let i = 0; i < N; i++) { const px = i / N * W; ctx.lineTo(px, base - this.V[i] * vScale); }
+    ctx.lineTo(W, base); ctx.closePath(); ctx.fill();
+
+    // 에너지 기준선 E ≈ k0²/2 (점선) — 장벽 높이와 비교하라는 뜻
+    const E = this.cfg.k0 * this.cfg.k0 / 2;
+    ctx.strokeStyle = "rgba(240,200,80,0.7)"; ctx.setLineDash([6, 5]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, base - E * vScale); ctx.lineTo(W, base - E * vScale); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(240,200,80,0.85)"; ctx.font = "11px monospace"; ctx.textAlign = "left";
+    ctx.fillText("E ≈ k₀²/2 = " + E.toFixed(0), 6, base - E * vScale - 4);
+
+    // Re(ψ) 얇은 선 (위상 정보)
+    ctx.strokeStyle = "rgba(80,160,255,0.35)"; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) { const px = i / N * W; const y = base - this.re[i] * Math.sqrt(pScale) * 6; i ? ctx.lineTo(px, y) : ctx.moveTo(px, y); }
+    ctx.stroke();
+
+    // |ψ|² 확률밀도: 청록 채움
+    ctx.fillStyle = "rgba(60,220,200,0.35)";
+    ctx.strokeStyle = "rgba(90,240,220,0.95)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, base);
+    for (let i = 0; i < N; i++) {
+      const p = this.re[i] * this.re[i] + this.im[i] * this.im[i];
+      ctx.lineTo(i / N * W, base - p * pScale);
+    }
+    ctx.lineTo(W, base); ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      const p = this.re[i] * this.re[i] + this.im[i] * this.im[i];
+      const px = i / N * W, y = base - p * pScale; i ? ctx.lineTo(px, y) : ctx.moveTo(px, y);
+    }
+    ctx.stroke();
+
+    // 측정 표시(붕괴 위치 플래시)
+    if (this.measureFlash > 0 && this.measuredX != null) {
+      const px = this.measuredX / this.L * W;
+      ctx.strokeStyle = `rgba(255,90,120,${this.measureFlash / 40})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(px, 10); ctx.lineTo(px, base); ctx.stroke();
+      ctx.fillStyle = `rgba(255,120,150,${this.measureFlash / 40})`; ctx.textAlign = "center";
+      ctx.fillText("측정됨 x=" + this.measuredX.toFixed(1), px, 24);
+      this.measureFlash--;
+    }
+
+    // 남은 확률(흡수로 빠져나간 양 = 1 - norm)
+    let norm = 0;
+    for (let i = 0; i < N; i++) norm += this.re[i] * this.re[i] + this.im[i] * this.im[i];
+    norm *= this.dx;
+    ctx.fillStyle = "#8b949e"; ctx.font = "12px monospace"; ctx.textAlign = "right";
+    ctx.fillText("∫|ψ|²dx = " + norm.toFixed(3) + "  (1에서 줄면 경계로 빠져나간 것)", W - 8, 18);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "rgba(90,240,220,0.95)"; ctx.fillText("|ψ|² 확률밀도", 8, base - 6);
+  },
+
+  _loop() {
+    for (let s = 0; s < this.substeps; s++) this._stepOnce();
+    // UX 편의(물리 아님): 흡수 경계로 ψ가 거의 다 빠져나가 화면이 비면
+    // 자동으로 새 패킷을 쏴서 시뮬을 '살아있게' 유지한다.
+    let norm = 0;
+    for (let i = 0; i < this.N; i++) norm += this.re[i] * this.re[i] + this.im[i] * this.im[i];
+    if (norm * this.dx < 0.02) this._launch();
+    this._draw();
+    this.raf = requestAnimationFrame(() => this._loop());
+  },
+  start() { if (!this.raf) this._loop(); },
+  stop()  { cancelAnimationFrame(this.raf); this.raf = 0; },
+
+  // ---- 팔레트 -------------------------------------------------------------
+  _buildPalette() {
+    const el = document.createElement("div");
+    el.innerHTML = `
+      <div class="mlabel" style="margin-top:0">마우스로 화면에 <b style="color:#aab">장벽</b>을 그리세요.</div>
+      <label class="mlabel">장벽 높이 <span data-out="barrierH">60</span></label>
+      <input data-cfg="barrierH" type="range" min="0" max="110" step="1" value="60">
+      <label class="mlabel">초기 운동량 k₀ <span data-out="k0">9</span></label>
+      <input data-cfg="k0" type="range" min="2" max="14" step="0.5" value="9">
+      <div style="display:flex;gap:6px;margin-top:12px">
+        <button data-pre="barrier" style="flex:1">단일 장벽</button>
+        <button data-pre="double" style="flex:1">이중 장벽</button>
+      </div>
+      <button data-pre="clearV" style="width:100%;margin-top:6px">퍼텐셜 지우기</button>
+      <button data-act="measure" style="width:100%;margin-top:14px;background:#8b2d4a;border-color:#b3325a;color:#fff">측정 (붕괴)</button>
+      <button data-act="relaunch" style="width:100%;margin-top:6px">파동 다시 쏘기</button>
+      <div class="mcount">노란 점선(E)이 장벽보다 낮은데도 일부가 통과하면 = 터널링.</div>
+    `;
+    el.querySelectorAll("input[data-cfg]").forEach(inp =>
+      inp.addEventListener("input", () => {
+        const k = inp.dataset.cfg, v = parseFloat(inp.value);
+        this.cfg[k] = v;
+        el.querySelector(`[data-out="${k}"]`).textContent = v;
+      }));
+    const barrier = (cx, hw) => { for (let i = cx - hw; i <= cx + hw; i++) if (i >= 0 && i < this.N) this.V[i] = this.cfg.barrierH; };
+    el.querySelector('[data-pre="barrier"]').addEventListener("click", () => { this.V.fill(0); barrier(this.N * 0.55 | 0, 10); });
+    el.querySelector('[data-pre="double"]').addEventListener("click", () => { this.V.fill(0); barrier(this.N * 0.5 | 0, 7); barrier(this.N * 0.62 | 0, 7); });
+    el.querySelector('[data-pre="clearV"]').addEventListener("click", () => this.V.fill(0));
+    el.querySelector('[data-act="measure"]').addEventListener("click", () => this._measure());
+    el.querySelector('[data-act="relaunch"]').addEventListener("click", () => this._launch());
+    this.palette = el;
+  },
+};
+
+const MODES = {
+  macro:     SandboxMode,   // 거시(고전) + 화학(falling-sand) 통합
+  quantum:   QuantumMode,
+};
+
+/* ---- 셸: 탭 전환 + 활성 모드 1개만 구동 -------------------------------- */
+const Shell = {
+  current: null,
+
+  init() {
+    // 각 엔진을 자기 캔버스에 연결 (init은 한 번만)
+    SandboxMode.init(document.getElementById("canvas-macro"));
+    QuantumMode.init(document.getElementById("canvas-quantum"));
+
+    // 탭 클릭 → 모드 전환
+    document.querySelectorAll(".tab").forEach(btn => {
+      btn.addEventListener("click", () => this.switchTo(btn.dataset.mode));
+    });
+
+    this.switchTo("macro");
+  },
+
+  switchTo(modeId) {
+    if (this.current && this.current.id === modeId) return;
+
+    // 이전 모드 정지 (독립성: 비활성 모드는 시간이 흐르지 않는다)
+    if (this.current) this.current.stop();
+
+    const mode = MODES[modeId];
+    this.current = mode;
+
+    // 탭 active 표시
+    document.querySelectorAll(".tab").forEach(b =>
+      b.classList.toggle("active", b.dataset.mode === modeId));
+
+    // 캔버스 active 표시 (한 번에 하나)
+    document.querySelectorAll(".mode-canvas").forEach(c =>
+      c.classList.toggle("active", c.id === "canvas-" + modeId));
+
+    // 근사 설명 + 라벨 갱신
+    document.getElementById("approx-note").innerHTML =
+      "<b>" + mode.label + "</b> · " + mode.approxNote;
+    document.getElementById("stage-label").textContent = mode.label;
+
+    // 팔레트 갱신 (지금은 전부 빈 상태)
+    this._renderPalette(mode);
+
+    // 새 모드 시작
+    mode.start();
+  },
+
+  _renderPalette(mode) {
+    const body = document.getElementById("palette-body");
+    document.getElementById("palette-title").textContent = mode.label + " 도구";
+    if (mode.palette) {
+      body.innerHTML = "";
+      body.appendChild(mode.palette);
+    } else {
+      body.innerHTML =
+        '<div class="tool-empty">아직 도구 없음.<br>해당 단계에서 채워집니다.</div>';
+    }
+  },
+};
+
+window.addEventListener("DOMContentLoaded", () => Shell.init());
+</script>
+</body>
+</html>
